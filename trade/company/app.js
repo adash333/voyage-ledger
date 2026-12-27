@@ -1,4 +1,4 @@
-import {startApp} from './ui.mjs?v=20261018-save-mode2';
+import {startApp} from './ui.mjs?v=20261227-restore';
 // Japanese locale for the company mode. The English page (./en/app.js) supplies its own strings.
 const goods={pepper:'コショウ',silk:'絹織物',glass:'ガラス製品'};
 const money=n=>'金貨'+n.toLocaleString('ja-JP')+'枚';
@@ -49,7 +49,11 @@ startApp({
  confirmDefault:'債務不履行で終了する',
  confirmRestart:'いまの会社の記録（ランキングも）を消して、新しい会社を設立しますか？',
  saved:f=>'保存しました：'+f,saveFailed:m=>'保存できませんでした：'+m,
- confirmImport:v=>'いまの進行状況を、ファイルの内容（第'+v+'航海）に置き換えますか？',
+ confirmImport:'このファイルの続きから遊びますか？',confirmBackup:'バックアップの続きから遊びますか？',
+ summaryLine:(v,c,e,d)=>'第'+v+'航海　難易度：'+d+'\n現金：'+c+'　純資産：'+e,
+ backupNote:'今の記録をバックアップとして1件だけ残します。',
+ storageError:'ブラウザに保存できませんでした。進行状況は変わっていません。空き容量とサイトの保存設定を確認してください。',
+ stale:'別のタブで記録が更新されました。ページを再読み込みしてください。',
  loaded:v=>'読み込みました：第'+v+'航海の続きから始めます。',
  loadError:e=>'読み込めませんでした：'+({'Not JSON':'JSONファイルとして読み込めませんでした。','Not a save file':'株式会社版のセーブデータではありません。','Free trading save':'これは自由経営モード版のデータです。株式会社版では読み込めません。自由経営モードでアップロードしてください。','Unsupported format':'このバージョンでは読み込めない形式です。'}[e.message]||'セーブデータの形式が正しくありません（'+e.message+'）。'),
  hardBadge:'🔥 本気の社長',easyBadge:'🌱 やさしい',

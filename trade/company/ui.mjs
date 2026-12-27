@@ -11,9 +11,29 @@ const escapeHTML=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 export function startApp(L){
  configureMap(L.map);
  let state=initialState(),pending=null,tab='trade',detail=null;
- try{const raw=localStorage.getItem(KEY);if(raw)state=restore(JSON.parse(raw));}catch(e){$('message').textContent=L.loadFailed;}
+ // One storage write commits both snapshots. Only the current game goes into exported files.
+ let backup=null,stored=null;
+ try{
+  stored=localStorage.getItem(KEY);
+  if(stored){
+   const {previousGame,...current}=JSON.parse(stored);
+   state=restore(current);
+   if(previousGame)backup=restore(previousGame);
+  }
+ }catch(e){$('message').textContent=L.loadFailed;}
+ $('restoreBackup').hidden=!backup;
  const money=L.money,acc=k=>L.accounts[k]||k,portName=id=>L.portName(PORTS.find(p=>p.id===id));
- const save=()=>localStorage.setItem(KEY,JSON.stringify(state));
+ function save(next,previous=backup){
+  const raw=JSON.stringify(previous?{...next,previousGame:previous}:next);
+  try{
+   if(localStorage.getItem(KEY)!==stored)throw new Error(L.stale);
+   localStorage.setItem(KEY,raw);
+  }catch(e){throw new Error(e.message===L.stale?L.stale:L.storageError);}
+  stored=raw;
+  state=next;
+  backup=previous;
+  $('restoreBackup').hidden=!backup;
+ }
  const note=text=>{$('message').textContent=text;};
  const nextId=()=>'v'+state.voyage+'-e'+(state.events.length+1)+'-'+Date.now().toString(36);
  const readable=e=>L.errors[e.message]||e.message;
@@ -28,7 +48,7 @@ export function startApp(L){
   area.innerHTML='<h3>'+L.previewTitle+'</h3><p>'+escapeHTML(explain)+'</p>'+(p.entries.length?entriesHTML(p.entries):'<p class="hint">'+L.noEntry+'</p>')+'<p>'+L.irreversible+'</p>'+(detailed?'<details><summary>'+L.why+'</summary><p>'+escapeHTML(detailed)+'</p></details>':'')+'<div class="actions"><button id="accept">'+escapeHTML(confirmLabel||L.confirm)+'</button><button id="cancel" class="light">'+L.cancel+'</button></div>';
   area.querySelector('#accept').addEventListener('click',()=>{
    try{const action=pending;if(!action)return;const now=preview(state,action);const strip=x=>JSON.stringify({...x,entries:undefined});if(strip(now)!==strip(p))throw new Error(L.changed);
-    const done=commit(state,{...action,id:nextId()});const r=report(done);state=done;save();pending=null;area.hidden=true;note(explain);render();afterCommit(action,r);
+    const done=commit(state,{...action,id:nextId()});const r=report(done);save(done);pending=null;area.hidden=true;note(explain);render();afterCommit(action,r);
    }catch(e){note(readable(e));pending=null;area.hidden=true;}
   });
   area.querySelector('#cancel').addEventListener('click',()=>{pending=null;area.hidden=true;});
@@ -80,18 +100,44 @@ export function startApp(L){
  $('hardBtn').addEventListener('click',()=>begin({kind:'difficulty',value:'hard'},'bankPreview',p=>({explain:L.explainHard(p),detailed:L.detailHard,confirmLabel:L.confirmHard})));
  $('defaultBtn').addEventListener('click',()=>begin({kind:'default'},'outcomePreview',p=>({explain:L.explainDefault(p),detailed:L.detailDefault,confirmLabel:L.confirmDefault})));
  // ---- flow buttons ----
- $('continueBtn').addEventListener('click',()=>{try{state=nextVoyage(state);save();clearPreviews();render();switchTab('trade');scrollTo({top:0,behavior:'smooth'});}catch(e){note(readable(e));}});
- const restart=()=>{if(!confirm(L.confirmRestart))return;state=initialState();save();clearPreviews();$('celebrate').hidden=true;render();switchTab('trade');scrollTo({top:0,behavior:'smooth'});showSetup();};
+ $('continueBtn').addEventListener('click',()=>{try{save(nextVoyage(state));clearPreviews();render();switchTab('trade');scrollTo({top:0,behavior:'smooth'});}catch(e){note(readable(e));}});
+ const restart=()=>{if(!confirm(L.confirmRestart))return;try{save(initialState());}catch(e){saveNote(e.message,true);return;}note('');saveNote('');detail=null;clearPreviews();$('celebrate').hidden=true;render();switchTab('trade');scrollTo({top:0,behavior:'smooth'});showSetup();};
  $('restartBtn').addEventListener('click',restart);$('restartAnytime').addEventListener('click',restart);
  // ---- save / load ----
  $('importBtn').addEventListener('click',()=>$('importFile').click());
  const saveNote=(text,error=false)=>{$('saveMessage').textContent=text;$('saveMessage').classList.toggle('error',error);};
  $('exportBtn').addEventListener('click',()=>{try{const {filename,json}=exportSave(state);const url=URL.createObjectURL(new Blob([json],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);saveNote(L.saved(filename));}catch(e){saveNote(L.saveFailed(e.message),true);}});
- $('importFile').addEventListener('change',async()=>{const file=$('importFile').files[0];$('importFile').value='';if(!file)return;try{const next=parseSave(await file.text());if(!confirm(L.confirmImport(next.voyage)))return;state=next;save();clearPreviews();render();switchTab('trade');saveNote(L.loaded(state.voyage));}catch(e){saveNote(L.loadError(e),true);}});
+ function loadGame(next,question){
+  const r=report(next);
+  const info=L.summaryLine(next.voyage,money(r.cash),money(r.equity),r.difficulty==='hard'?L.hardBadge:L.easyBadge);
+  const same=JSON.stringify(next)===JSON.stringify(state);
+  if(!confirm([question,info,...(same?[]:[L.backupNote])].join('\n\n')))return;
+  try{save(next,same?backup:state);}
+  catch(e){saveNote(e.message,true);return;}
+  detail=null;
+  clearPreviews();
+  $('celebrate').hidden=true;
+  $('celebrate').replaceChildren();
+  render();
+  switchTab('trade');
+  note(L.loaded(state.voyage));
+  saveNote(L.loaded(state.voyage));
+  scrollTo({top:0,behavior:'instant'});
+ }
+ $('restoreBackup').addEventListener('click',()=>{if(backup)loadGame(backup,L.confirmBackup);});
+ $('importFile').addEventListener('change',async()=>{
+  const file=$('importFile').files[0];
+  $('importFile').value='';
+  if(!file)return;
+  let next;
+  try{next=parseSave(await file.text());delete next.previousGame;}
+  catch(e){saveNote(L.loadError(e),true);return;}
+  loadGame(next,L.confirmImport);
+ });
  // ---- setup (difficulty) dialog ----
  function showSetup(){$('setup').showModal();}
  $('setupEasy').addEventListener('click',()=>{$('setup').close();localStorage.setItem(SETUP,'done');});
- $('setupHard').addEventListener('click',()=>{try{state=commit(state,{kind:'difficulty',value:'hard',id:nextId()});save();render();}catch(e){note(readable(e));}$('setup').close();localStorage.setItem(SETUP,'done');});
+ $('setupHard').addEventListener('click',()=>{try{save(commit(state,{kind:'difficulty',value:'hard',id:nextId()}));render();}catch(e){note(readable(e));}$('setup').close();localStorage.setItem(SETUP,'done');});
  // ---- render ----
  const row=(label,value,cls='')=>'<div class="statement-row'+(cls?' '+cls:'')+'"><span>'+escapeHTML(label)+'</span><strong>'+money(value)+'</strong></div>';
  function render(){
